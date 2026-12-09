@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use maths_rs::prelude::*;
+use maths::prelude::*;
 
 /// Hash type for quick checks of changed resources from pmfx
 pub type PmfxHash = u64;
@@ -633,9 +633,9 @@ pub struct WorldBufferReserveInfo {
 #[repr(C)]
 #[derive(Clone)]
 pub struct CameraConstants {
-    pub view_matrix: maths_rs::Mat4f,
-    pub view_projection_matrix: maths_rs::Mat4f,
-    pub view_position: maths_rs::Vec4f
+    pub view_matrix: maths::Mat4f,
+    pub view_projection_matrix: maths::Mat4f,
+    pub view_position: maths::Vec4f
 }
 
 /// GPU friendly struct containing single entity draw data

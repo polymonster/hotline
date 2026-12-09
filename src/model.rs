@@ -18,7 +18,7 @@ use crate::primitives::{self, Vertex3D};
 use crate::Error;
 use gfx::Texture;
 
-use maths_rs::prelude::*;
+use maths::prelude::*;
 use std::path::{Path, PathBuf};
 use std::collections::VecDeque;
 
@@ -633,7 +633,7 @@ fn v4(a: [f32; 4]) -> Vec4f {
     vec4f(a[0], a[1], a[2], a[3])
 }
 
-/// Quaternion from components, maths-rs only exposes euler, axis angle and matrix constructors
+/// Quaternion from components, maths only exposes euler, axis angle and matrix constructors
 fn quatf(x: f32, y: f32, z: f32, w: f32) -> Quatf {
     let mut q = Quatf::identity();
     q.as_mut_slice().copy_from_slice(&[x, y, z, w]);

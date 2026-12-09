@@ -1,8 +1,56 @@
 use crate::gfx;
+use crate::slug;
 use gfx::Buffer;
 use gfx::CmdBuf;
+use gfx::Texture;
 
-use maths_rs::prelude::*;
+use maths::prelude::*;
+
+bitflags! {
+    /// Alignment flags for `ImDraw::add_text_2d`. With no flags the position is the top left of the text and each
+    /// line is left justified
+    pub struct TextFlags: u32 {
+        const NONE = 0;
+        /// Position is the horizontal centre of the text block
+        const ALIGN_CENTRE = 1<<0;
+        /// Position is the right edge of the text block
+        const ALIGN_RIGHT = 1<<1;
+        /// Position is the vertical middle of the text block
+        const ALIGN_MIDDLE = 1<<2;
+        /// Position is the bottom of the text block (the last line's descender)
+        const ALIGN_BOTTOM = 1<<3;
+        /// Position is the first line's baseline
+        const ALIGN_BASELINE = 1<<4;
+        /// Lines of multi-line text are centred within the block
+        const JUSTIFY_CENTRE = 1<<5;
+        /// Lines of multi-line text are right justified within the block
+        const JUSTIFY_RIGHT = 1<<6;
+    }
+}
+
+/// The single font used for text, compiled for Slug with its curve and band textures
+struct ImDrawFont<D: gfx::Device> {
+    font: slug::SlugFont,
+    curve_texture: D::Texture,
+    band_texture: D::Texture
+}
+
+/// Per in-flight frame gpu buffers for text and how many elements they can hold
+struct TextBuffers<D: gfx::Device> {
+    vertices: D::Buffer,
+    indices: D::Buffer,
+    vertex_capacity: usize,
+    index_capacity: usize
+}
+
+/// Text quads waiting to be submitted and the gpu buffers they're submitted to
+struct ImDrawText<D: gfx::Device> {
+    font: Option<ImDrawFont<D>>,
+    vertices: Vec<slug::SlugVertex>,
+    indices: Vec<u32>,
+    gpu_data: Vec<TextBuffers<D>>,
+    index_count: u32
+}
 
 /// A coherent cpu/gpu buffer back by multiple gpu buffers to allow cpu writes while gpu is inflight 
 struct DynamicBuffer<D: gfx::Device> {
@@ -35,7 +83,8 @@ pub struct ImDrawInfo {
 /// Immediate mode primitive drawing API struct
 pub struct ImDraw<D: gfx::Device> {
     vertices_2d: DynamicBuffer<D>,
-    vertices_3d: DynamicBuffer<D>
+    vertices_3d: DynamicBuffer<D>,
+    text: ImDrawText<D>
 }
 
 /// Immediate mode primitive drawing API implementation
@@ -76,7 +125,128 @@ impl<D> ImDraw<D> where D: gfx::Device {
                 gpu_data_size: Vec::new(),
                 vertex_count: 0
             },
+            text: ImDrawText {
+                font: None,
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                gpu_data: Vec::new(),
+                index_count: 0
+            }
         })
+    }
+
+    /// Compiles the font used by `add_text_2d` from ttf / otf `font_data`, replacing any previous font. Printable
+    /// ascii and latin-1 are compiled. The textures' shader resource views go in `heap`, which must be the heap passed
+    /// to `draw_text`
+    pub fn load_font(&mut self, device: &mut D, heap: &mut D::Heap, font_data: &[u8]) -> Result<(), super::Error> {
+        let font = slug::SlugFont::from_ttf(font_data, (' '..='~').chain('\u{a0}'..='\u{ff}'))?;
+        let (curve_texture, band_texture) = font.create_textures(device, Some(heap))?;
+        self.text.font = Some(ImDrawFont { font, curve_texture, band_texture });
+        Ok(())
+    }
+
+    /// Size of `text` drawn at `size` pixels with `add_text_2d`, zero when no font is loaded
+    pub fn measure_text_2d(&self, text: &str, size: f32) -> Vec2f {
+        let Some(font) = &self.text.font else { return Vec2f::zero() };
+        let font = &font.font;
+        let lines = text.split('\n').count() as f32;
+        let height = (font.ascender - font.descender + (lines - 1.0) * font.line_height()) * size;
+        vec2f(font.measure(text, size), height)
+    }
+
+    /// Adds `text` at `pos` in pixels from the top left of the viewport with y down, `size` is the em size in pixels.
+    /// `flags` choose which point of the text block `pos` is and how lines are justified, `\n` starts a new line.
+    /// Does nothing when no font is loaded, see `load_font`
+    pub fn add_text_2d(&mut self, text: &str, pos: Vec2f, size: f32, col: Vec4f, flags: TextFlags) {
+        let block = self.measure_text_2d(text, size);
+        let Some(font) = &self.text.font else { return };
+        let font = &font.font;
+
+        let x = if flags.contains(TextFlags::ALIGN_CENTRE) {
+            pos.x - block.x * 0.5
+        }
+        else if flags.contains(TextFlags::ALIGN_RIGHT) {
+            pos.x - block.x
+        }
+        else {
+            pos.x
+        };
+
+        let ascent = font.ascender * size;
+        let top = if flags.contains(TextFlags::ALIGN_MIDDLE) {
+            pos.y - block.y * 0.5
+        }
+        else if flags.contains(TextFlags::ALIGN_BOTTOM) {
+            pos.y - block.y
+        }
+        else if flags.contains(TextFlags::ALIGN_BASELINE) {
+            pos.y - ascent
+        }
+        else {
+            pos.y
+        };
+
+        let justify = if flags.contains(TextFlags::JUSTIFY_CENTRE) {
+            0.5
+        }
+        else if flags.contains(TextFlags::JUSTIFY_RIGHT) {
+            1.0
+        }
+        else {
+            0.0
+        };
+
+        // slug lays out with y up, so glyphs go in at -y and the projection in `draw_text` flips back to y down
+        let colour = [col.x * col.w, col.y * col.w, col.z * col.w, col.w];
+        let mut baseline = top + ascent;
+        for line in text.split('\n') {
+            let line_x = x + (block.x - font.measure(line, size)) * justify;
+            font.layout(line, [line_x, -baseline], size, colour, &mut self.text.vertices, &mut self.text.indices);
+            baseline += font.line_height() * size;
+        }
+    }
+
+    fn create_text_buffers(device: &mut D, num_vertices: usize, num_indices: usize)
+        -> Result<TextBuffers<D>, super::Error> {
+        let vertices = device.create_buffer::<u8>(&gfx::BufferInfo {
+            usage: gfx::BufferUsage::VERTEX,
+            cpu_access: gfx::CpuAccessFlags::WRITE,
+            format: gfx::Format::Unknown,
+            stride: std::mem::size_of::<slug::SlugVertex>(),
+            num_elements: num_vertices,
+            initial_state: gfx::ResourceState::VertexConstantBuffer
+        }, None)?;
+        let indices = device.create_buffer::<u8>(&gfx::BufferInfo {
+            usage: gfx::BufferUsage::INDEX,
+            cpu_access: gfx::CpuAccessFlags::WRITE,
+            format: gfx::Format::R32u,
+            stride: std::mem::size_of::<u32>(),
+            num_elements: num_indices,
+            initial_state: gfx::ResourceState::IndexBuffer
+        }, None)?;
+        Ok(TextBuffers { vertices, indices, vertex_capacity: num_vertices, index_capacity: num_indices })
+    }
+
+    fn submit_text(&mut self, device: &mut D, buffer_index: usize) -> Result<(), super::Error> {
+        let text = &mut self.text;
+        text.index_count = text.indices.len() as u32;
+        if !text.indices.is_empty() {
+            let (nv, ni) = (text.vertices.len(), text.indices.len());
+            while buffer_index >= text.gpu_data.len() {
+                text.gpu_data.push(Self::create_text_buffers(device, nv, ni)?);
+            }
+            let buffers = &mut text.gpu_data[buffer_index];
+            if nv > buffers.vertex_capacity || ni > buffers.index_capacity {
+                // grow with some headroom so text that changes every frame doesn't reallocate every frame
+                *buffers = Self::create_text_buffers(device, nv.max(buffers.vertex_capacity * 2),
+                    ni.max(buffers.index_capacity * 2))?;
+            }
+            buffers.vertices.update(0, text.vertices.as_slice())?;
+            buffers.indices.update(0, text.indices.as_slice())?;
+        }
+        text.vertices.clear();
+        text.indices.clear();
+        Ok(())
     }
 
     pub fn add_vertex_2d(&mut self, v: Vec2f, col: Vec4f) {
@@ -254,7 +424,8 @@ impl<D> ImDraw<D> where D: gfx::Device {
             self.vertices_3d.vertex_count = num_elems as u32;
             self.vertices_3d.cpu_data.clear();
         }
-        Ok(())     
+        self.submit_text(device, buffer_index)?;
+        Ok(())
     }
 
     pub fn draw_2d(&mut self, cmd: &mut D::CmdBuf, buffer_index: usize) {
@@ -262,6 +433,43 @@ impl<D> ImDraw<D> where D: gfx::Device {
             cmd.set_vertex_buffer(&self.vertices_2d.gpu_data[buffer_index], 0);
             cmd.draw_instanced(self.vertices_2d.vertex_count, 1, 0, 0);
         }
+    }
+
+    /// Draws the text added with `add_text_2d`, `pipeline` is the `slug_text` pipeline from `shaders/slug`, `heap` is
+    /// the heap passed to `load_font` and `viewport` is the viewport size in pixels. Unlike `draw_2d` and `draw_3d`
+    /// this sets the pipeline and its constants itself, since text is always in viewport pixels
+    pub fn draw_text(&mut self, cmd: &mut D::CmdBuf, pipeline: &D::RenderPipeline, heap: &D::Heap, viewport: Vec2f,
+        buffer_index: usize) where D::RenderPipeline: gfx::Pipeline {
+        let Some(font) = &self.text.font else { return };
+        if self.text.index_count == 0 || buffer_index >= self.text.gpu_data.len() {
+            return;
+        }
+
+        // pixels y down from the top left, the text is laid out at -y
+        let (w, h) = (viewport.x, viewport.y);
+        let params = slug::SlugParams {
+            matrix: [
+                [2.0 / w, 0.0, 0.0, -1.0],
+                [0.0, 2.0 / h, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0]
+            ],
+            viewport: [w, h, 0.0, 0.0]
+        };
+
+        // curve_tex is t0 and band_tex is t1 in slug.hlsl
+        cmd.set_render_pipeline(pipeline);
+        cmd.set_heap(pipeline, heap);
+        cmd.set_binding(pipeline, 0, 0, gfx::DescriptorType::ShaderResource, heap,
+            font.curve_texture.get_srv_index().unwrap());
+        cmd.set_binding(pipeline, 1, 0, gfx::DescriptorType::ShaderResource, heap,
+            font.band_texture.get_srv_index().unwrap());
+        cmd.push_render_constants(pipeline, 0, 0, gfx::num_32bit_constants(&params), 0, gfx::as_u8_slice(&params));
+
+        let buffers = &self.text.gpu_data[buffer_index];
+        cmd.set_index_buffer(&buffers.indices);
+        cmd.set_vertex_buffer(&buffers.vertices, 0);
+        cmd.draw_indexed_instanced(self.text.index_count, 1, 0, 0, 0);
     }
 
     pub fn draw_3d(&mut self, cmd: &mut D::CmdBuf, buffer_index: usize) {

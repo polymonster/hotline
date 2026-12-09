@@ -11,6 +11,21 @@
         }
     }
 
+    // alpha blended so vertex colour alpha fades lines, alpha 1 draws the same as opaque
+    render_target_blend_states: {
+        alpha: {
+            blend_enabled: true
+            src_blend: SrcAlpha
+            dst_blend: InvSrcAlpha
+        }
+    }
+
+    blend_states: {
+        alpha: {
+            render_target: ["alpha"]
+        }
+    }
+
     raster_states: {
         wireframe: {
             fill_mode: Wireframe
@@ -22,12 +37,14 @@
         imdraw_2d: {
             vs: vs_2d
             ps: ps_main
+            blend_state: alpha
             push_constants: ["view_push_constants"]
             topology: LineList
         }
         imdraw_3d: {
             vs: vs_3d
             ps: ps_main
+            blend_state: alpha
             push_constants: ["view_push_constants"]
             depth_stencil_state: depth_test_less_equal
             raster_state: wireframe

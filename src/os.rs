@@ -284,6 +284,13 @@ pub trait Window<A: App>: 'static + Send + Sync + Any + Sized + Clone {
     fn is_focused(&self) -> bool;
     /// Returns true if the window is minimised
     fn is_minimised(&self) -> bool;
+    /// Returns true if the window is maximised
+    fn is_maximised(&self) -> bool {
+        false
+    }
+    /// Maximise the window, or restore it to its normal size and position
+    fn set_maximised(&self, _maximised: bool) {
+    }
     /// Sets focus to this window
     fn set_focused(&self);
     /// Returns true if the mouse if hovering this window

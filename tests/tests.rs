@@ -413,6 +413,7 @@ fn pmfx() -> Result<(), hotline_rs::Error> {
     // create a client
     let config = client::UserConfig {
         main_window_rect: HotlineInfo::default().window_rect,
+        main_window_maximised: false,
         console_window_rect: None,
         plugins: None,
         plugin_data: Some(HashMap::new())
@@ -461,6 +462,7 @@ fn pmfx() -> Result<(), hotline_rs::Error> {
 fn boot_empty_client() -> Result<(), hotline_rs::Error> {
     let config = client::UserConfig {
         main_window_rect: HotlineInfo::default().window_rect,
+        main_window_maximised: false,
         console_window_rect: None,
         plugins: None,
         plugin_data: Some(HashMap::new())
@@ -482,6 +484,7 @@ fn boot_empty_client() -> Result<(), hotline_rs::Error> {
 fn boot_client_empty_plugin() -> Result<(), hotline_rs::Error> {
     let mut config = client::UserConfig {
         main_window_rect: HotlineInfo::default().window_rect,
+        main_window_maximised: false,
         console_window_rect: None,
         plugins: Some(HashMap::new()),
         plugin_data: Some(HashMap::new())
@@ -510,6 +513,7 @@ fn boot_client_empty_plugin() -> Result<(), hotline_rs::Error> {
 fn boot_client_missing_plugin() -> Result<(), hotline_rs::Error> {
     let mut config = client::UserConfig {
         main_window_rect: HotlineInfo::default().window_rect,
+        main_window_maximised: false,
         console_window_rect: None,
         plugins: Some(HashMap::new()),
         plugin_data: Some(HashMap::new())
@@ -538,6 +542,7 @@ fn boot_client_missing_plugin() -> Result<(), hotline_rs::Error> {
 fn boot_client_ecs_plugin() -> Result<(), hotline_rs::Error> {
     let mut config = client::UserConfig {
         main_window_rect: HotlineInfo::default().window_rect,
+        main_window_maximised: false,
         console_window_rect: None,
         plugins: Some(HashMap::new()),
         plugin_data: Some(HashMap::new()),
@@ -566,6 +571,7 @@ fn boot_client_ecs_plugin() -> Result<(), hotline_rs::Error> {
 fn boot_client_ecs_plugin_demo(demo_name: &str) -> Result<(), hotline_rs::Error> {
     let mut config = client::UserConfig {
         main_window_rect: HotlineInfo::default().window_rect,
+        main_window_maximised: false,
         console_window_rect: None,
         plugins: Some(HashMap::new()),
         plugin_data: Some(HashMap::new()),

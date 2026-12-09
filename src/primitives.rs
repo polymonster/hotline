@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use maths_rs::prelude::*;
+use maths::prelude::*;
 
 /// Generic structure for 3D lit geometry meshes
 #[derive(Clone)]
@@ -857,7 +857,7 @@ pub fn create_tetrahedron_mesh<D: gfx::Device>(dev: &mut D) -> pmfx::Mesh<D> {
 
     // pos, next pos, top pos
     let get_face_vertices = |p: Vec3f, np: Vec3f, tp: Vec3f| -> Vec<Vertex3D> {
-        let n = maths_rs::get_triangle_normal(p, np, tp);
+        let n = maths::get_triangle_normal(p, np, tp);
         let b = normalize(p - np);
         let t = cross(n, b);
         vec![

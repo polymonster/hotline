@@ -14,7 +14,7 @@ use std::any::Any;
 use serde::{Deserialize, Serialize};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
-use maths_rs::max;
+use maths::max;
 
 type Error = super::Error;
 

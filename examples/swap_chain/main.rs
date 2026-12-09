@@ -8,8 +8,8 @@ use os::Window;
 
 use gfx::Device;
 
-use maths_rs::vec::vec3f;
-use maths_rs::cos;
+use maths::vec::vec3f;
+use maths::cos;
 
 fn main() -> Result<(), hotline_rs::Error> {
     // create an app

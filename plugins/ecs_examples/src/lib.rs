@@ -679,7 +679,7 @@ pub mod prelude {
     #[doc(hidden)]
     pub use hotline_rs::prelude::*;
     pub use ecs::*;
-    pub use maths_rs::prelude::*;
+    pub use maths::prelude::*;
     pub use rand::prelude::*;
     pub use bevy_ecs::prelude::*;
     pub use bevy_ecs::schedule::SystemConfig;

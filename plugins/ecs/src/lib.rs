@@ -4,7 +4,7 @@
 
 use hotline_rs::pmfx::CameraConstants;
 use hotline_rs::prelude::*;
-use maths_rs::prelude::*;
+use maths::prelude::*;
 
 /// Shared components, resources and systems sets for use with bevy ecs
 mod ecs_base;

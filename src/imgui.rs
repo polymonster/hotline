@@ -15,7 +15,7 @@ use crate::gfx::SwapChain;
 use crate::gfx::Texture;
 use crate::gfx::Pipeline;
 
-use maths_rs::Vec4f;
+use maths::Vec4f;
 
 use std::ffi::CStr;
 use std::ffi::CString;
@@ -48,6 +48,16 @@ const IMVEC2_ZERO : ImVec2 = ImVec2 {x: 0.0, y: 0.0 };
 const MAIN_DOCK_NAME : *const i8 = "main_dock\0".as_ptr() as *const i8;
 const STATUS_BAR_NAME : *const i8 = "status_bar\0".as_ptr() as *const i8;
 
+/// The id of the main window's dockspace, the same as `igGetIDStr` gives inside the `main_window_dockspace` window
+/// (where `add_main_dock` makes it), so it can be kept alive from outside that window while the ui is hidden
+fn main_dockspace_id() -> ImGuiID {
+    unsafe {
+        let name = "main_window_dockspace\0".as_ptr() as *const i8;
+        let window_id = igImHashStr(name, 0, 0);
+        igImHashStr(name, 0, window_id)
+    }
+}
+
 /// Info to supply fonts from .ttf files for use with imgui
 pub struct FontInfo {
     /// filepath to a .ttf file
@@ -76,7 +86,11 @@ pub struct ImGui<D: Device, A: App> {
     /// The ui is hidden (fullscreen): no input reaches imgui and there are no platform windows, see `set_ui_hidden`
     ui_hidden: bool,
     /// Multi-viewports were enabled at creation, they're switched off while the ui is hidden
-    viewports_supported: bool
+    viewports_supported: bool,
+    /// (dock node id, selected tab id) loaded from `imgui.ini`, re-applied until the user first clicks or types. Every
+    /// window focuses itself when it first appears, which selects its tab, so without this the last window submitted
+    /// (or a plugin window appearing later) would win over the saved selection
+    restore_dock_tabs: Option<Vec<(ImGuiID, ImGuiID)>>
 }
 
 #[derive(Clone)]
@@ -788,7 +802,8 @@ impl<D, A> ImGui<D, A> where D: Device, A: App, D::RenderPipeline: gfx::Pipeline
                 last_cursor: os::Cursor::None,
                 global_context: igGetCurrentContext() as u64,
                 ui_hidden: false,
-                viewports_supported: (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable as i32) != 0
+                viewports_supported: (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable as i32) != 0,
+                restore_dock_tabs: None
             };
 
             if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable as i32) != 0 {
@@ -968,15 +983,79 @@ impl<D, A> ImGui<D, A> where D: Device, A: App, D::RenderPipeline: gfx::Pipeline
 
             io.UserData = std::ptr::null_mut();
         }
+
+        self.restore_dock_tab_selection();
+    }
+
+    /// Keeps the tabs selected in `imgui.ini` selected after a restart. The ini is loaded by the first `igNewFrame`,
+    /// which builds the dock nodes with their saved selection, that is captured here. Then each frame, before any
+    /// window is submitted, the saved tabs are selected again and the focus windows took when appearing is dropped.
+    /// This stops at the first mouse click or key press, so the user's own choice always wins
+    fn restore_dock_tab_selection(&mut self) {
+        unsafe {
+            let g = &mut *igGetCurrentContext();
+            let io = &*igGetIO();
+
+            // capture once, on the first frame
+            if self.restore_dock_tabs.is_none() {
+                let nodes = &g.DockContext.Nodes.Data;
+                let pairs = if nodes.Data.is_null() {
+                    &[][..]
+                }
+                else {
+                    std::slice::from_raw_parts(nodes.Data, nodes.Size as usize)
+                };
+                let saved = pairs.iter().filter_map(|pair| {
+                    let node = pair.__bindgen_anon_1.val_p as *mut ImGuiDockNode;
+                    if node.is_null() || (*node).SelectedTabId == 0 {
+                        None
+                    }
+                    else {
+                        Some(((*node).ID, (*node).SelectedTabId))
+                    }
+                }).collect();
+                self.restore_dock_tabs = Some(saved);
+                return;
+            }
+
+            // stop once the user interacts
+            let input = io.MouseDown.iter().any(|&d| d) || io.KeysDown.iter().any(|&d| d) || io.MouseWheel != 0.0;
+            if input || self.ui_hidden {
+                if let Some(saved) = &mut self.restore_dock_tabs {
+                    saved.clear();
+                }
+            }
+
+            let saved = match &self.restore_dock_tabs {
+                Some(saved) if !saved.is_empty() => saved,
+                _ => return
+            };
+
+            // nothing has keyboard focus yet, appearing windows took it and it would select their tab again
+            if !g.NavWindow.is_null() {
+                igFocusWindow(std::ptr::null_mut());
+            }
+
+            for (node_id, tab_id) in saved {
+                let node = igDockBuilderGetNode(*node_id);
+                if node.is_null() {
+                    continue;
+                }
+                (*node).SelectedTabId = *tab_id;
+                let tab_bar = (*node).TabBar;
+                if !tab_bar.is_null() && !igTabBarFindTabByID(tab_bar, *tab_id).is_null() {
+                    (*tab_bar).SelectedTabId = *tab_id;
+                    (*tab_bar).NextSelectedTabId = *tab_id;
+                }
+            }
+        }
     }
 
     /// Keeps the main window's dockspace alive without drawing it, while the ui is hidden. Without it windows docked
     /// into the main window would be undocked, and left floating when the ui is shown again
     pub fn keep_main_dock_alive(&mut self) {
         unsafe {
-            let dockspace_name = "main_window_dockspace\0".as_ptr() as *const i8;
-            let id = igGetIDStr(dockspace_name);
-            igDockSpace(id, IMVEC2_ZERO, ImGuiDockNodeFlags_KeepAliveOnly as i32, std::ptr::null_mut());
+            igDockSpace(main_dockspace_id(), IMVEC2_ZERO, ImGuiDockNodeFlags_KeepAliveOnly as i32, std::ptr::null_mut());
         }
     }
 
@@ -1006,6 +1085,7 @@ impl<D, A> ImGui<D, A> where D: Device, A: App, D::RenderPipeline: gfx::Pipeline
             igBegin(dockspace_name, &mut open, MAIN_DOCKSPACE_FLAGS as i32);
 
             let id = igGetIDStr(dockspace_name);
+            debug_assert_eq!(id, main_dockspace_id());
 
             igDockSpace(id, ImVec2{x: 0.0, y: 0.0}, ImGuiDockNodeFlags_PassthruCentralNode as i32, std::ptr::null_mut());
 
@@ -1295,10 +1375,11 @@ impl<D, A> ImGui<D, A> where D: Device, A: App, D::RenderPipeline: gfx::Pipeline
         }
     }
 
-    /// Position the next window at an absolute screen coordinate before calling `begin`
+    /// Position the next window at an absolute screen coordinate before calling `begin`. Only applies the first time
+    /// the window is used (it has no `imgui.ini` settings), so it doesn't undock or move a window the user has placed
     pub fn set_next_window_pos(&mut self, x: f32, y: f32) {
         unsafe {
-            igSetNextWindowPos(ImVec2 { x, y }, 0, IMVEC2_ZERO);
+            igSetNextWindowPos(ImVec2 { x, y }, ImGuiCond_FirstUseEver as i32, IMVEC2_ZERO);
         }
     }
 
@@ -1555,7 +1636,7 @@ impl<D, A> ImGui<D, A> where D: Device, A: App, D::RenderPipeline: gfx::Pipeline
         unsafe {
             let null_label = CString::new(label).unwrap();
             igInputInt(
-                null_label.as_ptr() as *const i8, v, 0, 0, 0)
+                null_label.as_ptr() as *const i8, v, 1, 1, 0)
         }
     }
 
@@ -1722,11 +1803,16 @@ impl<D, A> ImGui<D, A> where D: Device, A: App, D::RenderPipeline: gfx::Pipeline
         }
     }
 
-    /// Returns true if the main dock is hovered fals otherwise
+    /// Returns true if the main dock is hovered and imgui isn't busy with something else, false otherwise. While a
+    /// window is moved, or an item in another window is held (a dock splitter, a window edge, a slider) dragged over
+    /// the dock, the dock doesn't count as hovered so the main view doesn't get that drag too
     pub fn main_dock_hovered(&self) -> bool {
         unsafe {
             igBegin(MAIN_DOCK_NAME, std::ptr::null_mut(), 0);
-            let result = igIsWindowHovered(0);
+            let g = &*igGetCurrentContext();
+            let busy = !g.MovingWindow.is_null()
+                || (g.ActiveId != 0 && g.ActiveIdWindow != igGetCurrentWindow());
+            let result = !busy && igIsWindowHovered(0);
             igEnd();
             result
         }

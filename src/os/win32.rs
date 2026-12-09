@@ -943,6 +943,16 @@ impl super::Window<App> for Window {
         unsafe { IsIconic(as_hwnd(self.hwnd)) == true }
     }
 
+    fn is_maximised(&self) -> bool {
+        unsafe { IsZoomed(as_hwnd(self.hwnd)) == true }
+    }
+
+    fn set_maximised(&self, maximised: bool) {
+        unsafe {
+            let _ = ShowWindow(as_hwnd(self.hwnd), if maximised { SW_MAXIMIZE } else { SW_RESTORE });
+        }
+    }
+
     fn set_focused(&self) {
         unsafe {
             let hwnd = as_hwnd(self.hwnd);

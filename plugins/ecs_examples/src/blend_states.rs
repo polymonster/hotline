@@ -86,7 +86,7 @@ pub fn setup_blend_states(
                         Scale(splat3f(2.0)),
                         WorldMatrix(Mat34f::identity()),
                         PipelineComponent(pipelines[i].to_string()),
-                        Colour(Vec4f::from((maths_rs::hsv_to_rgb(vec3f(h, 1.0, v)), alpha)))
+                        Colour(Vec4f::from((maths::hsv_to_rgb(vec3f(h, 1.0, v)), alpha)))
                     ));
                 }
             }

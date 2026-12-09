@@ -4097,9 +4097,10 @@ impl super::SwapChain<Device> for SwapChain {
                 
                 cmd.drop_complete_in_flight_barriers(cmd.bb_index);
 
-                // add the rtv's to free list
-                for tex in &self.backbuffer_textures {
-                    for rtv in &tex.rtv {
+                // add the rtv's to free list. Take them out of the textures so `Texture::drop` doesn't push them onto
+                // the drop list as well, freeing each slot twice would hand the same rtv to two textures
+                for tex in &mut self.backbuffer_textures {
+                    for rtv in tex.rtv.drain(..) {
                         device.rtv_heap.deallocate(rtv.index);
                     }
                 }

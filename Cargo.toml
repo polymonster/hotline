@@ -11,7 +11,7 @@ members = [
 
 [workspace.dependencies]
 hotline-rs = { path = "." }
-maths-rs = "1.0.0"
+maths = { path = "../maths-rs" }
 bitflags = "1.3.2"
 bevy_ecs = "0.15.0"
 serde = { version = "1.0", features = ["derive"] }
@@ -33,7 +33,7 @@ license-file = "license"
 exclude = ["config.user.jsn", "hotline-data"]
 
 [dependencies]
-maths-rs.workspace = true
+maths.workspace = true
 bitflags.workspace = true
 stb_image_rust = "2.27.2"
 stb_image_write_rust = "1.16.1"

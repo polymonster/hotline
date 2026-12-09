@@ -6,7 +6,7 @@ use hotline_rs::{*, prelude::*};
 use os::{App, Window};
 use gfx::{CmdBuf, Device, SwapChain, RenderPass, Buffer, Texture, Pipeline};
 
-use maths_rs::prelude::*;
+use maths::prelude::*;
 
 // buffer sizes, the commands and args are 1:1
 const MAX_COMMANDS: usize = 4096;

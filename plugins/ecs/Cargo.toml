@@ -10,7 +10,7 @@ crate-type = ["rlib"]
 
 [dependencies]
 hotline-rs.workspace = true
-maths-rs.workspace = true
+maths.workspace = true
 bevy_ecs.workspace = true
 serde.workspace = true
 serde_json.workspace = true

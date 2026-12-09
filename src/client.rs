@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::collections::{HashMap, VecDeque};
 use std::time::SystemTime;
 
-use maths_rs::vec::vec4f;
+use maths::vec::vec4f;
 
 const STATUS_BAR_HEIGHT : f32 = 10.0;
 
@@ -212,8 +212,11 @@ pub struct PluginInfo {
 /// Serialisable user configration settings and saved state
 #[derive(Serialize, Deserialize, Clone)]
 pub struct UserConfig {
-    // pos xy, size xy
+    /// pos xy, size xy of the main window when it is not maximised, so un-maximising after a restart restores it
     pub main_window_rect: os::Rect<i32>,
+    /// The main window was maximised, it is created at `main_window_rect` and then maximised
+    #[serde(default)]
+    pub main_window_maximised: bool,
     pub console_window_rect: Option<os::Rect<i32>>,
     pub plugins: Option<HashMap<String, PluginInfo>>,
     pub plugin_data: Option<HashMap<String, serde_json::Value>>
@@ -271,6 +274,7 @@ impl<D, A> Client<D, A> where D: gfx::Device, A: os::App, D::RenderPipeline: gfx
         else {
             UserConfig {
                 main_window_rect: info.window_rect,
+                main_window_maximised: false,
                 console_window_rect: None,
                 plugin_data: Some(HashMap::new()),
                 plugins: None
@@ -322,6 +326,9 @@ impl<D, A> Client<D, A> where D: gfx::Device, A: os::App, D::RenderPipeline: gfx
             style: os::WindowStyleFlags::NONE,
             parent_handle: None,
         });
+        if user_config.main_window_maximised {
+            main_window.set_maximised(true);
+        }
 
         // swap chain
         let swap_chain_info = gfx::SwapChainInfo {
@@ -336,7 +343,7 @@ impl<D, A> Client<D, A> where D: gfx::Device, A: os::App, D::RenderPipeline: gfx
             initial_buffer_size_2d: 65535 * 1024,
             initial_buffer_size_3d: 65535 * 1024
         };
-        let imdraw : imdraw::ImDraw<D> = imdraw::ImDraw::create(&imdraw_info).unwrap();
+        let mut imdraw : imdraw::ImDraw<D> = imdraw::ImDraw::create(&imdraw_info).unwrap();
 
         // imgui
         let mut imgui_info = imgui::ImGuiInfo::<D, A> {
@@ -365,6 +372,11 @@ impl<D, A> Client<D, A> where D: gfx::Device, A: os::App, D::RenderPipeline: gfx
         // core pipelines
         pmfx.load(super::get_data_path("shaders/imdraw").as_str())?;
         pmfx.create_render_pipeline(&device, "imdraw_blit", swap_chain.get_backbuffer_pass())?;
+
+        // imdraw text, the slug_text pipeline can be listed in a view's pipelines and drawn with imdraw.draw_text
+        pmfx.load(super::get_data_path("shaders/slug").as_str())?;
+        let font_data = std::fs::read(super::get_data_path("fonts/roboto_medium.ttf"))?;
+        imdraw.load_font(&mut device, &mut pmfx.shader_heap, &font_data)?;
 
         let size = main_window.get_size();
         pmfx.update_window(&mut device, (size.x as f32, size.y as f32), "main_window")?;
@@ -529,12 +541,20 @@ impl<D, A> Client<D, A> where D: gfx::Device, A: os::App, D::RenderPipeline: gfx
         // track any changes and write once
         let mut invalidated = false;
 
-        // main window pos / size (skip if minimised to avoid saving bad coordinates)
+        // main window pos / size and maximised state. Skip while minimised to avoid saving bad coordinates, and keep the
+        // last normal rect while maximised so un-maximising restores it, the same after a restart as within a session
         if !self.main_window.is_minimised() {
-            let current = self.main_window.get_window_rect();
-            if self.user_config.main_window_rect != current {
-                self.user_config.main_window_rect = current;
+            let maximised = self.main_window.is_maximised();
+            if self.user_config.main_window_maximised != maximised {
+                self.user_config.main_window_maximised = maximised;
                 invalidated = true;
+            }
+            if !maximised {
+                let current = self.main_window.get_window_rect();
+                if self.user_config.main_window_rect != current {
+                    self.user_config.main_window_rect = current;
+                    invalidated = true;
+                }
             }
         }
 
@@ -583,7 +603,7 @@ impl<D, A> Client<D, A> where D: gfx::Device, A: os::App, D::RenderPipeline: gfx
         let filepath = format!("{}/{}_{}.mp4", output_dir, self.instance_name, secs);
 
         let step = self.time.fixed_delta.map(|step| step as f64);
-        let fps = step.map_or(60, |step| maths_rs::round(1.0 / step) as u32);
+        let fps = step.map_or(60, |step| maths::round(1.0 / step) as u32);
         let recorder = crate::av_platform::VideoRecorder::create(&filepath, size.0 as u32, size.1 as u32, fps)?;
 
         // rows of a texture read back are 256 byte aligned
@@ -1065,7 +1085,7 @@ impl<D, A> Client<D, A> where D: gfx::Device, A: os::App, D::RenderPipeline: gfx
         // status bar
         if self.imgui.begin_window("status_bar") {
             // fps / cpu / gpu
-            let fps = maths_rs::round(1.0 / self.time.raw_delta) as u32;
+            let fps = maths::round(1.0 / self.time.raw_delta) as u32;
             let cpu_ms = self.time.raw_delta * 1000.0;
             let gpu_ms = self.pmfx.get_total_stats().gpu_time_ms;
             self.imgui.text(
